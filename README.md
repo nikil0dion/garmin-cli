@@ -13,16 +13,34 @@ CLI for logging Garmin Connect health data to markdown with structured JSON stor
 ## Installation
 
 ```bash
-# Requires gccli to be installed
-go install github.com/bpauli/gccli/cmd/gccli@latest
-
-# Install garmin-cli
 go install github.com/nikil0dion/garmin-cli/cmd/garmin-cli@latest
+
+# Or build from source
+go build -ldflags="-w -s" -trimpath -o garmin-cli ./cmd/garmin-cli
 ```
 
 ## Configuration
 
-Create `~/.config/garmin-cli/config.json`:
+### Environment Variables (Recommended)
+
+```bash
+# Credentials for login/refresh
+export GARMIN_EMAIL="your@email.com"
+export GARMIN_PASSWORD="your-password"
+
+# Optional
+export GARMIN_DATA_DIR="/path/to/data"
+export GARMIN_LOG_LEVEL="info"          # error, warn, info, debug
+
+# Token (exported via `garmin-cli auth export`)
+export GARMIN_TOKEN="base64-encoded-token"
+```
+
+Priority: env vars > config.json > defaults
+
+### Config File (Fallback)
+
+`~/.config/garmin-cli/config.json`:
 
 ```json
 {

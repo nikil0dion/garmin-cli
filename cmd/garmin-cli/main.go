@@ -40,6 +40,7 @@ type AuthCmd struct {
 	Status  auth.StatusCmd  `cmd:"" help:"Show auth status"`
 	Login   auth.LoginCmd   `cmd:"" help:"Login to Garmin Connect"`
 	Refresh auth.RefreshCmd `cmd:"" help:"Refresh auth token if needed"`
+	Export  auth.ExportCmd  `cmd:"" help:"Export token for GARMIN_TOKEN env"`
 }
 
 type LogCmd struct {
@@ -53,15 +54,7 @@ type LogCmd struct {
 func main() {
 	versionStr := fmt.Sprintf("garmin-cli %s (%s) built %s", version, commit, date)
 
-	var cli CLI
-	parser := kong.Parse(&cli,
-		kong.Name("garmin-cli"),
-		kong.Description("Garmin Connect CLI with logging and formatting"),
-		kong.UsageOnError(),
-		kong.Vars{"version": versionStr},
-	)
-
-	cfg, err := config.Load(cli.Config)
+	cfg, err := config.Load("")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
 		os.Exit(1)
@@ -70,6 +63,25 @@ func main() {
 	g := &Globals{
 		Context: context.Background(),
 		Config:  cfg,
+	}
+
+	var cli CLI
+	parser := kong.Parse(&cli,
+		kong.Name("garmin-cli"),
+		kong.Description("Garmin Connect CLI with logging and formatting"),
+		kong.UsageOnError(),
+		kong.Vars{"version": versionStr},
+		kong.BindTo(g, (*config.Globals)(nil)),
+	)
+
+	// Reload config if custom path specified
+	if cli.Config != "" {
+		cfg, err = config.Load(cli.Config)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+			os.Exit(1)
+		}
+		g.Config = cfg
 	}
 
 	err = parser.Run(g)

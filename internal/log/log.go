@@ -1,47 +1,55 @@
 package log
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nikil0dion/garmin-cli/internal/config"
 	"github.com/nikil0dion/garmin-cli/internal/format"
+	"github.com/nikil0dion/garmin-cli/internal/garminapi"
+	"github.com/nikil0dion/garmin-cli/internal/secrets"
 )
 
-type Globals interface {
-	GetConfig() *config.Config
+func getClient(cfg *config.Config) (*garminapi.Client, error) {
+	tokens, err := secrets.LoadTokens(cfg.Account)
+	if err != nil {
+		return nil, fmt.Errorf("not authenticated, run: garmin-cli auth login")
+	}
+	return garminapi.NewClient(tokens), nil
 }
 
 type DailyCmd struct {
 	Date string `arg:"" optional:"" help:"Date (YYYY-MM-DD, today, yesterday). Defaults to today."`
 }
 
-func (c *DailyCmd) Run(g interface{}) error {
-	globals := g.(interface{ GetConfig() *config.Config })
-	cfg := globals.GetConfig()
+func (c *DailyCmd) Run(g config.Globals) error {
+	cfg := g.GetConfig()
+
+	client, err := getClient(cfg)
+	if err != nil {
+		return err
+	}
 
 	date := resolveDate(c.Date)
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
 
-	// Ensure auth is valid
-	_ = exec.Command("garmin-cli", "auth", "refresh").Run()
-
+	ctx := context.Background()
+	displayName := client.Tokens().DisplayName
 	timestamp := time.Now().Format("2006-01-02_15-04")
 
 	// Fetch all health data
-	summary, _ := fetchGccli("health", "summary", date)
-	sleep, _ := fetchGccli("health", "sleep", date)
-	bb, _ := fetchGccli("health", "body-battery", date)
-	stress, _ := fetchGccli("health", "stress", date)
-	hr, _ := fetchGccli("health", "hr", date)
+	summary, _ := client.GetDailySummary(ctx, displayName, date)
+	sleep, _ := client.GetSleep(ctx, displayName, date)
+	bb, _ := client.GetBodyBattery(ctx, date, date)
+	stress, _ := client.GetStress(ctx, date)
+	hr, _ := client.GetHeartRate(ctx, displayName, date)
 
 	// Save JSON
 	saveJSON(cfg.JSONDir(), timestamp, "summary", summary)
@@ -86,18 +94,24 @@ type ActivityCmd struct {
 	ID string `arg:"" optional:"" help:"Activity ID. Defaults to latest."`
 }
 
-func (c *ActivityCmd) Run(g interface{}) error {
-	globals := g.(interface{ GetConfig() *config.Config })
-	cfg := globals.GetConfig()
+func (c *ActivityCmd) Run(g config.Globals) error {
+	cfg := g.GetConfig()
+
+	client, err := getClient(cfg)
+	if err != nil {
+		return err
+	}
 
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
 
+	ctx := context.Background()
 	activityID := c.ID
+
 	if activityID == "" {
 		// Get latest activity
-		list, err := fetchGccli("activities", "list", "--limit", "1")
+		list, err := client.GetActivities(ctx, 0, 1, "")
 		if err != nil {
 			return fmt.Errorf("get activities: %w", err)
 		}
@@ -115,23 +129,12 @@ func (c *ActivityCmd) Run(g interface{}) error {
 	timestamp := time.Now().Format("2006-01-02_15-04")
 
 	// Fetch activity data
-	activity, err := fetchGccli("activity", "summary", activityID)
+	activity, err := client.GetActivity(ctx, activityID)
 	if err != nil {
 		return fmt.Errorf("get activity: %w", err)
 	}
 
 	saveJSON(cfg.JSONDir(), timestamp, fmt.Sprintf("activity-%s", activityID), activity)
-
-	// Try to get splits and HR zones
-	splits, _ := fetchGccli("activity", "splits", activityID)
-	if len(splits) > 0 {
-		saveJSON(cfg.JSONDir(), timestamp, fmt.Sprintf("activity-%s-splits", activityID), splits)
-	}
-
-	hrZones, _ := fetchGccli("activity", "hr-zones", activityID)
-	if len(hrZones) > 0 {
-		saveJSON(cfg.JSONDir(), timestamp, fmt.Sprintf("activity-%s-hrzones", activityID), hrZones)
-	}
 
 	// Get activity date
 	var activityData map[string]interface{}
@@ -180,18 +183,24 @@ type SleepCmd struct {
 	Date string `arg:"" optional:"" help:"Date (YYYY-MM-DD, today, yesterday). Defaults to today."`
 }
 
-func (c *SleepCmd) Run(g interface{}) error {
-	globals := g.(interface{ GetConfig() *config.Config })
-	cfg := globals.GetConfig()
+func (c *SleepCmd) Run(g config.Globals) error {
+	cfg := g.GetConfig()
+
+	client, err := getClient(cfg)
+	if err != nil {
+		return err
+	}
 
 	date := resolveDate(c.Date)
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
 
+	ctx := context.Background()
+	displayName := client.Tokens().DisplayName
 	timestamp := time.Now().Format("2006-01-02_15-04")
 
-	sleep, err := fetchGccli("health", "sleep", date)
+	sleep, err := client.GetSleep(ctx, displayName, date)
 	if err != nil {
 		return err
 	}
@@ -223,18 +232,23 @@ type StressCmd struct {
 	Date string `arg:"" optional:"" help:"Date (YYYY-MM-DD, today, yesterday). Defaults to today."`
 }
 
-func (c *StressCmd) Run(g interface{}) error {
-	globals := g.(interface{ GetConfig() *config.Config })
-	cfg := globals.GetConfig()
+func (c *StressCmd) Run(g config.Globals) error {
+	cfg := g.GetConfig()
+
+	client, err := getClient(cfg)
+	if err != nil {
+		return err
+	}
 
 	date := resolveDate(c.Date)
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
 
+	ctx := context.Background()
 	timestamp := time.Now().Format("2006-01-02_15-04")
 
-	stress, err := fetchGccli("health", "stress", date)
+	stress, err := client.GetStress(ctx, date)
 	if err != nil {
 		return err
 	}
@@ -266,18 +280,24 @@ type SummaryCmd struct {
 	Date string `arg:"" optional:"" help:"Date (YYYY-MM-DD, today, yesterday). Defaults to today."`
 }
 
-func (c *SummaryCmd) Run(g interface{}) error {
-	globals := g.(interface{ GetConfig() *config.Config })
-	cfg := globals.GetConfig()
+func (c *SummaryCmd) Run(g config.Globals) error {
+	cfg := g.GetConfig()
+
+	client, err := getClient(cfg)
+	if err != nil {
+		return err
+	}
 
 	date := resolveDate(c.Date)
 	if err := cfg.EnsureDirs(); err != nil {
 		return err
 	}
 
+	ctx := context.Background()
+	displayName := client.Tokens().DisplayName
 	timestamp := time.Now().Format("2006-01-02_15-04")
 
-	summary, err := fetchGccli("health", "summary", date)
+	summary, err := client.GetDailySummary(ctx, displayName, date)
 	if err != nil {
 		return err
 	}
@@ -319,21 +339,6 @@ func resolveDate(s string) string {
 	default:
 		return s
 	}
-}
-
-func fetchGccli(args ...string) (json.RawMessage, error) {
-	allArgs := append([]string{"--json"}, args...)
-	cmd := exec.Command("gccli", allArgs...)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("gccli %v: %s", args, stderr.String())
-	}
-
-	return json.RawMessage(stdout.Bytes()), nil
 }
 
 func saveJSON(dir, timestamp, name string, data json.RawMessage) error {
